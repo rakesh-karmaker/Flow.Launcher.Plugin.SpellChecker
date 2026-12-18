@@ -129,24 +129,13 @@ def _build_result_item(
             else default_subtitle
         )
 
-        context_items = [
-            Result(
-                title=alt,
-                subtitle=f"Copy suggestion '{alt}'",
-                icon=ICON_SUGGESTION,
-                copy_text=alt,
-                preview=DEFAULT_PREVIEW,
-            ).add_action(_copy_action(alt))
-            for alt in check.alternatives
-        ]
-
         return Result(
             title=title,
             subtitle=subtitle,
             icon=ICON_SUGGESTION,
             score=score,
             copy_text=top,
-            context_data=context_items if context_items else None,
+            context_data=list(check.alternatives) if check.alternatives else None,
             preview=DEFAULT_PREVIEW,
         ).add_action(_copy_action(top))
 
@@ -213,6 +202,23 @@ async def query(query: str) -> List[Result]:
     return [
         _build_result_item(check, definition_mode, definitions, score=base_score - idx)
         for idx, check in enumerate(checks)
+    ]
+
+
+@plugin.on_method
+def context_menu(data) -> List[Result]:
+    if not isinstance(data, list):
+        return []
+    return [
+        Result(
+            title=alt,
+            subtitle=f"Copy suggestion '{alt}'",
+            icon=ICON_SUGGESTION,
+            copy_text=alt,
+            preview=DEFAULT_PREVIEW,
+        ).add_action(_copy_action(alt))
+        for alt in data
+        if isinstance(alt, str)
     ]
 
 
