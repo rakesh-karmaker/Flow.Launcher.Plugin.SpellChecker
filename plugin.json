@@ -2,11 +2,12 @@
   "ID": "b9aaddfa36a948f384b31b5fb6186861",
   "ActionKeyword": "spell",
   "Name": "Spell Checker",
-  "Description": "Checks the spelling of the given text and provides suggestions for corrections.",
+  "Description": "Checks spelling and provides instant offline definitions or Wikipedia summaries.",
   "Author": "rakesh-karmaker",
-  "Version": "1.1.0",
-  "Language": "python",
+  "Version": "2.0.0",
+  "Language": "python_v2",
   "Website": "https://github.com/rakesh-karmaker/Flow.Launcher.Plugin.SpellChecker",
-  "IcoPath": "assets\\icon.png",
-  "ExecuteFileName": "main.py"
+  "IcoPath": "assets/icon.png",
+  "ExecuteFileName": "main.py",
+  "MinimumAppVersion": "1.19.0"
 }

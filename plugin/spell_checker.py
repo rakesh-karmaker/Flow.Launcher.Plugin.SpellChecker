@@ -1,184 +1,224 @@
-# encoding=utf8
-from flowlauncher import FlowLauncher
-from spellchecker import SpellChecker
-import pyperclip
-import wikipedia
-import warnings
+# -*- coding: utf-8 -*-
+from __future__ import annotations
 
-try:
-    from bs4 import GuessedAtParserWarning
-except Exception:
-    GuessedAtParserWarning = None
+import asyncio
+from typing import Dict, List, Optional, Tuple
 
-if GuessedAtParserWarning is not None:
-    # Prevent wikipedia->BeautifulSoup parser warnings from being printed to stderr.
-    # Flow Launcher treats stderr output as plugin execution failure.
-    warnings.filterwarnings("ignore", category=GuessedAtParserWarning)
+from pyflowlauncher import Plugin, Result, api
+from pyflowlauncher.launcher import FlowLauncherV2
 
-spell = SpellChecker(language="en")
+from plugin.dictionary import DictionaryService
+from plugin.engine import SpellCheckEngine, SpellCheckResult
+
+ICON_APP = "assets/icon.png"
+ICON_SUCCESS = "assets/success.png"
+ICON_SUGGESTION = "assets/suggestion.png"
+ICON_FAILURE = "assets/failure.png"
+
+# Flow Launcher's JsonRPCPluginV2 deserializes `"Preview": null` into C#'s
+# `Result.Preview = null`, which causes `ResultViewModel.LoadPreviewImageAsync`
+# to fail and leaves the preview pane stuck on a gray loading placeholder.
+# Providing an explicit PreviewInfo object lets Flow fall back to `IcoPath`.
+DEFAULT_PREVIEW = {
+    "PreviewImagePath": None,
+    "Description": None,
+    "IsMedia": False,
+}
+
+plugin = Plugin(launcher=FlowLauncherV2())
+engine = SpellCheckEngine()
+dictionary = DictionaryService()
 
 
-class Main(FlowLauncher):
-    IMG_SUCCESS = "success"
-    IMG_FAILURE = "failure"
-    IMG_SUGGESTION = "suggestion"
-    IMG_ICON = "icon"
-    ADD_DEFINITION = False
-    MEANING_FINDER = "default"
-    WORDNET_NOT_FOUND_TAG = "--not-installed--"
-    NO_DEFINITION_TAG = "--no-definition--"
+def parse_query(raw_query: str) -> Tuple[Optional[str], List[str]]:
+    """Parse definition flags (-d, -dw) and extract word tokens without mutating state."""
+    definition_mode: Optional[str] = None
+    words: List[str] = []
 
-    messages = []
+    for token in raw_query.split():
+        lowered = token.lower()
+        if lowered == "-dw":
+            definition_mode = "wikipedia"
+        elif lowered == "-d":
+            if definition_mode != "wikipedia":
+                definition_mode = "offline"
+        else:
+            words.append(token)
 
-    def addMessage(self, title: str, subtitle: str, image: str, copyText: str = None):
-        self.messages.append(
-            {
-                "Title": title,
-                "SubTitle": subtitle,
-                "IcoPath": "assets/{}.png".format(image),
-                "JsonRPCAction": {
-                    "method": "copyToClipboard",
-                    "parameters": [copyText if copyText is not None else ""],
-                },
-            }
-        )
+    return definition_mode, words
 
-    def tryToParseValueAsText(self, text: str):
-        if text.strip() == "":
-            return (False, text)
-        return (True, text)
 
-    def getDefinitionFromWordNet(self, text: str) -> str:
-        try:
-            from nltk.corpus import wordnet
+def _copy_action(text: str):
+    return api.copy_to_clipboard(text, direct_copy=True, show_default_notification=True)
 
-            synsets = wordnet.synsets(text.lower(), lang="eng")
-            if synsets:
-                return str(synsets[0].definition()).capitalize()
 
-            return self.NO_DEFINITION_TAG
-        except LookupError:
-            return self.WORDNET_NOT_FOUND_TAG
+async def _fetch_definitions(
+    definition_mode: Optional[str],
+    checks: List[SpellCheckResult],
+) -> Dict[str, str]:
+    if definition_mode is None:
+        return {}
 
-    def getDefinition(self, text: str):
-        if not self.ADD_DEFINITION:
-            return ""
-        try:
-            if self.MEANING_FINDER == "wikipedia":
-                summary = wikipedia.summary(text, sentences=1)
-                return summary if summary else "No definition found"
+    target_words: List[str] = []
+    seen = set()
+    for item in checks:
+        target = item.cleaned if item.is_correct else item.correction
+        if target:
+            key = target.lower()
+            if key not in seen:
+                seen.add(key)
+                target_words.append(target)
 
-            wordnet_definition = self.getDefinitionFromWordNet(text)
-            if (
-                wordnet_definition == self.WORDNET_NOT_FOUND_TAG
-                or wordnet_definition == self.NO_DEFINITION_TAG
-            ):
-                wordnet_error_note = (
-                    " (WordNet is not installed thus the definition may be slow. Run: python -m nltk.downloader wordnet)"
-                    if wordnet_definition == self.WORDNET_NOT_FOUND_TAG
-                    else ""
-                )
-                wikipedia_definition = wikipedia.summary(text, sentences=1)
-                if wikipedia_definition:
-                    return "{}{}".format(wikipedia_definition, wordnet_error_note)
-                else:
-                    return "No definition found{}".format(wordnet_error_note)
-            return wordnet_definition
+    if not target_words:
+        return {}
 
-        except wikipedia.exceptions.DisambiguationError as e:
-            return "Multiple definitions found for '{}': {}...".format(
-                text, ", ".join(e.options[:5])
+    if definition_mode == "offline":
+        definitions: Dict[str, str] = {}
+        for word in target_words:
+            defn = dictionary.lookup_offline(word)
+            definitions[word.lower()] = (
+                defn
+                if defn is not None
+                else "No offline definition found (use -dw for Wikipedia)."
             )
-        except:
-            return "No definition found"
+        return definitions
 
-    def checkSpelling(self, text: str):
-        misspelled = spell.unknown([text])
-        if len(misspelled) == 0:
-            self.addMessage(
-                "'{}' is spelled correctly.".format(text),
-                self.getDefinition(text),
-                self.IMG_SUCCESS,
-                text,
+    # Wikipedia lookups run concurrently in worker threads so Flow Launcher can cancel stale queries.
+    tasks = [asyncio.to_thread(dictionary.lookup_wikipedia, word) for word in target_words]
+    results = await asyncio.gather(*tasks)
+    return {word.lower(): summary for word, summary in zip(target_words, results)}
+
+
+def _build_result_item(
+    check: SpellCheckResult,
+    definition_mode: Optional[str],
+    definitions: Dict[str, str],
+    score: int,
+) -> Result:
+    if check.is_correct:
+        word = check.cleaned
+        subtitle = (
+            definitions.get(word.lower(), "")
+            if definition_mode is not None
+            else f"Press Enter to copy '{word}'"
+        )
+        return Result(
+            title=f"'{word}' is spelled correctly.",
+            subtitle=subtitle,
+            icon=ICON_SUCCESS,
+            score=score,
+            copy_text=word,
+            preview=DEFAULT_PREVIEW,
+        ).add_action(_copy_action(word))
+
+    if check.correction:
+        top = check.correction
+        if check.alternatives:
+            alts_display = ", ".join(check.alternatives)
+            title = f"Did you mean '{top}'? ({alts_display})"
+            default_subtitle = (
+                f"Press Enter to copy '{top}' · Right-click for other suggestions"
             )
         else:
-            suggestions = spell.candidates(text)
-            correct_spelling = spell.correction(text)
+            title = f"Did you mean '{top}'?"
+            default_subtitle = f"Press Enter to copy '{top}'"
 
-            if suggestions and len(suggestions) > 0:
-                (
-                    suggestions.remove(correct_spelling)
-                    if correct_spelling in suggestions
-                    else None
-                )
-                connected_suggestions = ", ".join(suggestions) if suggestions else ""
-                suggestion_suffix = (
-                    "({})".format(connected_suggestions)
-                    if connected_suggestions
-                    else ""
-                )
-                suggestion_title = "Did you mean '{}'?".format(correct_spelling)
-                if suggestion_suffix:
-                    suggestion_title = "{} {}".format(
-                        suggestion_title, suggestion_suffix
-                    )
-                self.addMessage(
-                    suggestion_title,
-                    (
-                        "{}: {}".format(
-                            correct_spelling, self.getDefinition(correct_spelling)
-                        )
-                        if self.ADD_DEFINITION
-                        else ""
-                    ),
-                    self.IMG_SUGGESTION,
-                    correct_spelling,
-                )
-            else:
-                self.addMessage(
-                    "'{}' is misspelled and no suggestions available.".format(text),
-                    "",
-                    self.IMG_FAILURE,
-                )
+        subtitle = (
+            f"{top}: {definitions.get(top.lower(), '')}"
+            if definition_mode is not None
+            else default_subtitle
+        )
 
-    def query(self, query):
-        self.messages = []
-        words = query.strip()
-        if len(words) == 0:
+        context_items = [
+            Result(
+                title=alt,
+                subtitle=f"Copy suggestion '{alt}'",
+                icon=ICON_SUGGESTION,
+                copy_text=alt,
+                preview=DEFAULT_PREVIEW,
+            ).add_action(_copy_action(alt))
+            for alt in check.alternatives
+        ]
+
+        return Result(
+            title=title,
+            subtitle=subtitle,
+            icon=ICON_SUGGESTION,
+            score=score,
+            copy_text=top,
+            context_data=context_items if context_items else None,
+            preview=DEFAULT_PREVIEW,
+        ).add_action(_copy_action(top))
+
+    return Result(
+        title=f"'{check.cleaned}' is misspelled (no suggestions available).",
+        subtitle="No matching English word found.",
+        icon=ICON_FAILURE,
+        score=score,
+        preview=DEFAULT_PREVIEW,
+    )
+
+
+@plugin.on_method
+async def query(query: str) -> List[Result]:
+    definition_mode, tokens = parse_query(query or "")
+
+    if not tokens:
+        if definition_mode == "offline":
             return [
-                {
-                    "Title": "Please enter a word to check its spelling.",
-                    "SubTitle": "You can also toggle definitions with '-d' or '-dw'.",
-                    "IcoPath": "assets/{}.png".format(self.IMG_ICON),
-                }
-            ]
-
-        for word in words.split(" "):
-            isText, value = self.tryToParseValueAsText(word)
-
-            if isText:
-                match value.lower():
-                    case "-d":
-                        self.ADD_DEFINITION = not self.ADD_DEFINITION
-                        continue
-                    case "-dw":
-                        self.ADD_DEFINITION = not self.ADD_DEFINITION
-                        self.MEANING_FINDER = (
-                            "wikipedia"
-                            if self.MEANING_FINDER == "default"
-                            else "default"
-                        )
-                        continue
-                    case _:
-                        self.checkSpelling(value)
-            else:
-                self.addMessage(
-                    "Error:  {}  is not an text!".format(value),
-                    "Please provide a valid text to check the spelling for.",
-                    self.IMG_FAILURE,
+                Result(
+                    title="Enter a word to check spelling with offline definitions.",
+                    subtitle="Example: spell -d accommodate",
+                    icon=ICON_APP,
+                    preview=DEFAULT_PREVIEW,
                 )
+            ]
+        if definition_mode == "wikipedia":
+            return [
+                Result(
+                    title="Enter a word to check spelling with Wikipedia summaries.",
+                    subtitle="Example: spell -dw algorithm",
+                    icon=ICON_APP,
+                    preview=DEFAULT_PREVIEW,
+                )
+            ]
+        return [
+            Result(
+                title="Enter one or more words to check spelling.",
+                subtitle="Use -d for instant offline definitions, or -dw for Wikipedia.",
+                icon=ICON_APP,
+                preview=DEFAULT_PREVIEW,
+            )
+        ]
 
-        return self.messages
+    checks: List[SpellCheckResult] = []
+    for token in tokens:
+        checked = engine.check_word(token)
+        if checked is not None:
+            checks.append(checked)
 
-    def copyToClipboard(self, text: str):
-        pyperclip.copy(text)
+    if not checks:
+        return [
+            Result(
+                title="Please enter valid text to check.",
+                subtitle="Punctuation-only input has no words to spellcheck.",
+                icon=ICON_FAILURE,
+                preview=DEFAULT_PREVIEW,
+            )
+        ]
+
+    definitions = await _fetch_definitions(definition_mode, checks)
+
+    base_score = 10000
+    return [
+        _build_result_item(check, definition_mode, definitions, score=base_score - idx)
+        for idx, check in enumerate(checks)
+    ]
+
+
+def run() -> None:
+    engine.warmup()
+    try:
+        plugin.run()
+    finally:
+        dictionary.close()

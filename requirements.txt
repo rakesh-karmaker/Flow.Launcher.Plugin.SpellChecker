@@ -1,5 +1,2 @@
-flowlauncher
+pyflowlauncher>=1.2.2
 pyspellchecker
-nltk
-pyperclip
-wikipedia

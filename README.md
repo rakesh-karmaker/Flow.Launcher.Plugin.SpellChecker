@@ -1,70 +1,63 @@
 # Spell Checker (Flow.Launcher.Plugin.SpellChecker)
 
-A [Flow Launcher](https://github.com/Flow-Launcher/Flow.Launcher) plugin that checks spelling and can show a short meaning for a word.
+A fast, zero-setup [Flow Launcher](https://github.com/Flow-Launcher/Flow.Launcher) `python_v2` plugin that checks spelling, suggests ranked corrections, and provides instant offline definitions or Wikipedia summaries.
 
 ![screenshot](assets/demo.png)
 
-## About
+## Features
 
-Type one or more words and the plugin will check whether each word is spelled correctly.
-
-For correctly spelled words, the plugin can also show a one-line definition when available.
+- **Fast `python_v2` persistent runtime:** Keeps the English dictionary warm in memory for millisecond query responses.
+- **Zero-setup offline definitions (`-d`):** Bundled with a compact SQLite WordNet 3.0 dictionary (~83,000 English words, `< 1 ms` lookup, no `nltk` download needed).
+- **Wikipedia summaries (`-dw`):** Lightweight stdlib lookup against the Wikipedia REST Summary API with in-memory caching and timeouts.
+- **Clean multi-word results:** Shows one clickable row per word so multi-word queries stay uncluttered. Right-click (or `Shift+Enter`) on any misspelled word to pick from alternative suggestions.
+- **100% pure Python:** No native binaries or extra setup required.
 
 ## Requirements
 
-To use Python plugins within Flow you'll need Python 3.5 or later installed on your system.
-You also may need to select your Python installation directory in the Flow Launcher settings.
-As of v1.8, Flow Launcher should take care of the installation of Python for you if it is not on your system.
-
-This plugin depends on the following Python packages:
-
-- `flowlauncher`
-- `pyspellchecker`
-- `pyperclip`
-- `wikipedia`
-- `warnings`
-- `nltk` (optional, for WordNet-based definitions)
-
-If you want to use WordNet-based definitions, download the WordNet data:
-
-```bash
-python -m nltk.downloader wordnet
-```
-
-If WordNet is not installed, definition lookup will fall back to the available dictionary source (Wikipedia) and there will be a "WordNet is not installed thus the definition may be slow. Run: python -m nltk.downloader wordnet" message at the end of the definition.
+- **Flow Launcher 1.19.0 or later** (for `python_v2` support)
+- **Python 3.8 or later** (managed automatically by Flow Launcher)
 
 ## Installation
 
-The easiest way to install the required packages manually is to open a terminal, navigate into the plugin folder, and run:
+### From Flow Launcher Plugin Store (Recommended)
+
+```text
+pm install Spell Checker
+```
+
+### Manual / Development Install
+
+Open a terminal inside the plugin folder and install the two pure-Python dependencies:
 
 ```bash
 pip install -r requirements.txt -t ./lib
 ```
 
-After installing or updating the plugin, restart Flow Launcher.
+Then restart Flow Launcher.
 
 ## Usage
 
-| Keyword            | Description                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------- |
-| `spell {word}`     | check whether a word is spelled correctly                                                         |
-| `spell -d {word}`  | check spelling and show word definitions                                                          |
-| `spell -dw {word}` | check spelling and show definitions from Wikipedia only (`-dw` must be at the start of the query) |
+| Query | Description |
+| --- | --- |
+| `spell {words}` | Check spelling and suggest ranked corrections |
+| `spell -d {words}` | Check spelling and show instant offline dictionary definitions |
+| `spell -dw {words}` | Check spelling and show one-sentence Wikipedia summaries |
 
-Examples:
+Flags (`-d`, `-dw`) can be placed anywhere in the query. Pressing `Enter` (or `Ctrl+C`) copies the word or top suggestion to your clipboard. Right-click a misspelled result to copy alternative suggestions.
+
+### Examples
 
 - `spell death`
 - `spell accomodate`
-- `spell hello world`
-- `spell -d death`
-- `spell -d hello world`
-- `spell -dw death`
+- `spell hello, world!`
+- `spell -d algorithm`
+- `spell -d accomodate`
+- `spell -dw serendipity`
 
-## Notes
+## Attribution
 
-Words are checked one by one.
-If a word is misspelled, the plugin shows spelling suggestions instead of a definition.
+Offline definitions in `data/dictionary.db` are derived from Princeton University's WordNet 3.0 (see [data/WORDNET_LICENSE.txt](data/WORDNET_LICENSE.txt)).
 
-## Problems, errors and feature requests
+## Problems, Errors & Feature Requests
 
-Open an issue in this repository.
+Open an issue in [this repository](https://github.com/rakesh-karmaker/Flow.Launcher.Plugin.SpellChecker/issues).

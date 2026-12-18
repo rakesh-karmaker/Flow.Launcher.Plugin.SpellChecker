@@ -1,13 +1,17 @@
 # -*- coding: utf-8 -*-
+import os
+import sys
 
-import sys,os
 parent_folder_path = os.path.abspath(os.path.dirname(__file__))
-sys.path.append(parent_folder_path)
-sys.path.append(os.path.join(parent_folder_path, 'lib'))
-sys.path.append(os.path.join(parent_folder_path, 'plugin'))
+for path in (
+    parent_folder_path,
+    os.path.join(parent_folder_path, "lib"),
+    os.path.join(parent_folder_path, "plugin"),
+):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
-
-from plugin import Main
+from plugin import run
 
 if __name__ == "__main__":
-    Main()
+    run()

@@ -3,42 +3,72 @@ name: Publish Release
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths-ignore:
-      - .github/workflows/*
+    tags:
+      - "v*"
 
 permissions:
   contents: write
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     env:
-      python_ver: 3.11
+      PYTHON_VERSION: "3.11"
 
     steps:
-      - uses: actions/checkout@v2
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v2
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-      - name: get version
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Read version from plugin.json
         id: version
-        uses: notiz-dev/github-action-json-property@release
-        with:
-          path: "plugin.json"
-          prop_path: "Version"
-      - run: echo ${{steps.version.outputs.prop}}
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -Raw "plugin.json" | ConvertFrom-Json
+          $ver = $manifest.Version
+          if (-not $ver) { throw "Version missing in plugin.json" }
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$ver") {
+            throw "Tag '${{ github.ref_name }}' does not match plugin.json Version 'v$ver'"
+          }
+          "prop=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Packaging version v$ver"
+
       - name: Install dependencies
+        shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          pip install -r ./requirements.txt -t ./lib
-          zip -r Flow.Launcher.Plugin.SpellChecker.zip . -x '*.git*'
-      - name: Publish
-        if: success()
-        uses: softprops/action-gh-release@v1
+          if (Test-Path "lib") { Remove-Item -Recurse -Force "lib" }
+          python -m pip install -r requirements.txt -t ./lib --no-compile
+
+      - name: Package plugin zip
+        shell: pwsh
+        run: |
+          $stage = "dist_stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+
+          Copy-Item "main.py", "plugin.json" -Destination $stage
+          Copy-Item "plugin", "lib", "data" -Destination $stage -Recurse
+
+          New-Item -ItemType Directory -Path "$stage/assets" | Out-Null
+          Copy-Item "assets/icon.png", "assets/success.png", "assets/suggestion.png", "assets/failure.png" -Destination "$stage/assets"
+
+          # Remove any __pycache__ folders before zipping
+          Get-ChildItem -Path $stage -Directory -Recurse -Filter "__pycache__" | Remove-Item -Recurse -Force
+
+          $zipName = "Flow.Launcher.Plugin.SpellChecker.zip"
+          if (Test-Path $zipName) { Remove-Item -Force $zipName }
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipName -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $stage
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
           files: "Flow.Launcher.Plugin.SpellChecker.zip"
-          tag_name: "v${{steps.version.outputs.prop}}"
+          tag_name: "v${{ steps.version.outputs.prop }}"
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

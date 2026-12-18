@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """
 SpellChecker
-=====
-Checks the spelling of the given arguments and provides suggestions for corrections.
+============
+Fast, zero-setup Flow Launcher python_v2 plugin that checks spelling and
+provides instant offline WordNet definitions or optional Wikipedia summaries.
 """
 
-from plugin.spell_checker import Main
+from plugin.spell_checker import run
+
+__all__ = ["run"]
